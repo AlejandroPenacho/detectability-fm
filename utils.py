@@ -12,11 +12,13 @@ from scipy.stats import Normal
 
 
 class Covariances:
+    # Stores the steady state covariance matrices of a dynamical system
     def __init__(self, cov_x: NDArray, cov_y: NDArray):
         self.x = cov_x
         self.y = cov_y
 
 class DeltaSystem:
+    # Stores deviations in A and Q
     def __init__(self, A: NDArray, Q: NDArray):
         self.A = A
         self.Q = Q
@@ -28,6 +30,7 @@ class DeltaSystem:
         )
 
 class System:
+    # A linear(ized) system, with matrices A, C, Q and R
     def __init__(self, A: NDArray, C: NDArray, Q: NDArray, R: NDArray):
         self.A = A
         self.C = C
@@ -38,6 +41,7 @@ class System:
         self.max_eig = np.max([np.linalg.norm(x) for x in np.linalg.eig(self.A).eigenvalues])
 
 
+    # Simulate the system n_sims times running for n_steps, removing the first steps to avoid the effect of the initial state
     def simulate(self, n_sims: int, n_steps: int, start: int=100):
         n_steps += start
         all_x = np.zeros((n_sims, n_steps, self.n_states))
@@ -52,6 +56,7 @@ class System:
         return (all_x[:, start:, :], all_y[:, start:, :])
 
 
+    # Get the steady state covariance matrices of the system
     def get_ss_covariances(self):
         sigma_x = solve_discrete_lyapunov(self.A, self.Q)
         sigma_y = self.C @ sigma_x @ self.C.T + self.R
@@ -75,6 +80,7 @@ class System:
         )
 
 
+# Take a system and obtain the matrices corresponding to the same system, with a memory of the last b outputs
 def slide_base(base_system: System, b: int):
     n_x, n_y = base_system.n_states, base_system.n_outputs
     A, C, Q, R = base_system.A, base_system.C, base_system.Q, base_system.R
@@ -123,6 +129,7 @@ def slide_base(base_system: System, b: int):
     return System(new_A, new_C, new_Q, new_R)
 
 
+# Take a difference of a system and adapt it to the system with a memory of the last b measurements
 def slide_derivative(base_system: System, delta_system: DeltaSystem, b: int):
     n_y = base_system.n_outputs
     n_x = base_system.n_states
@@ -165,6 +172,7 @@ def slide_derivative(base_system: System, delta_system: DeltaSystem, b: int):
     return DeltaSystem(new_A, new_Q)
 
 
+# A simple, normal distribution
 class NormalDistribution:
     def __init__(self, mu: NDArray, sigma: NDArray):
         self.mu = mu
@@ -174,12 +182,15 @@ class NormalDistribution:
         return self.mu/np.sqrt(self.sigma)
 
 
+# Remove low magnitude components of a matrix
 def noise_factor(cov: NDArray):
     eigval, eigvec = np.linalg.eigh(cov)
     keep = eigval > 1e-12 * max(eigval.max(), 1e-300)
     return eigvec[:, keep] * np.sqrt(eigval[keep])
 
+
 class SystemGroup:
+    # A combination of a system and its possible deviations.
     def __init__(self, system_base: System, system_delta: list[DeltaSystem], ell: int): #, z_matrices: None|tuple[NDArray, NDArray]=None):
 
         self.ell = ell
@@ -254,6 +265,7 @@ class SystemGroup:
 
 
     def get_system_from_vector(self, vector: NDArray):
+        # Obtain the system with a deviation parameterized by theta.
         return sum([self.system_delta[i]*vector[i] for i in range(self.n_delta)], start=self.system_base)
 
 
@@ -624,28 +636,22 @@ class Coefficients:
         return DeltaSystem(new_system.A - base_system.A, new_system.Q - base_system.Q)
 
 
-base_system = Coefficients().generate_system()
+def get_characteristic_N(system: SystemGroup):
+    N = np.zeros(len(system.system_delta))
+    for i in range(len(system.system_delta)):
+        N[i] = 4*(system.lamb[i,i] + system.psi[i, i])/np.square(system.lamb[i, i])
 
-other_coeff = Coefficients()
-other_coeff.c1 *= 1.01
-delta_c1 = other_coeff.generate_delta_system()
+    return N
 
-other_coeff = Coefficients()
-other_coeff.c2 *= 1.01
-delta_c2 = other_coeff.generate_delta_system()
 
-other_coeff = Coefficients()
-other_coeff.m1 *= 1.01
-delta_m1 = other_coeff.generate_delta_system()
+def get_nuisance_impact(system: SystemGroup):
+    n = len(system.system_delta)
+    eta = np.zeros((n, n))
+    for i in range(n):
+        for j in range(n):
+            eta[i,j] = system.lamb[i,j]/system.lamb[i,i]
 
-other_coeff = Coefficients()
-other_coeff.m2 *= 1.01
-delta_m2 = other_coeff.generate_delta_system()
-
-base_group = SystemGroup(base_system, [delta_m1, delta_m2, delta_c1, delta_c2], 2)
-
-theta = np.array([1.0, 0.0, 0.0, 0.0])
-alpha = np.array([1.0, 0.0, 0.0, 0.0])
+    return eta
 
 # slide_group = sliding_window(base_group, 10)
 # out = base_group.simulate_exact_llr(alpha, theta, 3000, 60000, start=500)

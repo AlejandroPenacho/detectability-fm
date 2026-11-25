@@ -1,1 +1,0 @@
-/home/alejpr/Documents/style/matplotlib/style.py
